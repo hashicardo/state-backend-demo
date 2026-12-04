@@ -1,7 +1,7 @@
 # GitHub Actions + Terraform: Azure storage backend → HCP Terraform
 
 **Story:** KPMG already runs Terraform from GitHub Actions, with state in an Azure storage
-account. We move the state to HCP Terraform with a one-off cutover plus a pull request, show the pipeline still
+account. We move the state to HCP Terraform **with a pull request**, show the pipeline still
 runs the same `terraform plan` / `terraform apply`, and then show what HCP Terraform adds:
 the KPMG project's Terraform policy guardrails blocking non-compliant changes in the PR.
 
@@ -12,7 +12,7 @@ storage accounts.
 |---|---|---|
 | `infra/` | The workload the pipeline deploys | Azure storage → HCP Terraform |
 | `.github/workflows/terraform.yml` | `plan` on PR (+ PR comment), `apply` on merge to `main` | |
-| `bootstrap/01-azure-github/` | State storage account, Entra app (OIDC for GitHub *and* HCP), this repo + Actions variables | local |
+| `bootstrap/01-azure-github/` | State storage account, Entra app (OIDC for GitHub *and* HCP), this private repo + Actions variables | local |
 | `bootstrap/02-hcp/` | Empty workspace `r2-org/KPMG/state-backend-demo`, Azure dynamic credentials, team token → `TF_API_TOKEN` secret, branch protection | local |
 | `demo/` | Files for the demo branches + `make-branches.sh` | |
 
@@ -47,11 +47,10 @@ gh run watch                                       # wait for the apply job
 
 # HCP workspace (empty), dynamic creds, TF_API_TOKEN secret, branch protection
 cd bootstrap/02-hcp
-terraform init && terraform apply
+terraform init && terraform apply                  # private repo without GitHub Team: -var enable_branch_protection=false
 cd ../..
 
-./demo/make-branches.sh migrate                    # pushes demo/migrate-to-hcp - don't open the PR yet,
-                                                   # it would plan against the still-empty workspace
+./demo/make-branches.sh migrate                    # pushes demo/migrate-to-hcp (no PR yet)
 ```
 
 ## 1. Today: GitHub Actions → Azure, state in a storage account
@@ -64,49 +63,31 @@ Show:
 Talk track: *"This works, but the state file is just a blob. No run history tied to it, no
 policy gate, and the pipeline holds Azure permissions."*
 
-## 2. Move the state to HCP Terraform (live, from the laptop)
-The migration is a one-off cutover, so it runs once from an engineer's machine. The pipeline
-change that follows is a normal PR. Freeze merges to `main` during the cutover.
-
-```sh
-git checkout main && git pull && cd infra
-terraform init $(terraform -chdir=../bootstrap/01-azure-github output -raw backend_config_args)
-terraform state list                      # what's in the Azure blob today
-
-git checkout demo/migrate-to-hcp          # prepared branch: backend.tf now has the cloud block
-terraform init -migrate-state             # "Do you want to copy existing state to HCP Terraform?" -> yes
-terraform plan                            # remote run in HCP: "No changes", policy evaluation passed
-```
-Show in HCP: workspace **States** tab (state version from the migration, same resources),
-the speculative run, and the **policy evaluation: passed** (P1–P3, inherited from the KPMG project).
-
-Then open the PR for the pipeline change:
+## 2. Move the state to HCP Terraform with a PR
 ```sh
 gh pr create --head demo/migrate-to-hcp --fill
 ```
-Walk through the diff (two files):
+Walk through the diff (three files):
 1. `infra/backend.tf`: `backend "azurerm"` → `cloud { organization = "r2-org" … }`
-2. Workflow: `setup-terraform` gets `cli_config_credentials_token`, `init` loses its
-   `-backend-config` flags, and the **Azure credentials are gone** (`ARM_*`, `id-token`).
-   Runs execute in HCP Terraform with the workspace's dynamic credentials.
+2. Workflow: `setup-terraform` gets `cli_config_credentials_token`, and a one-time
+   **Migrate state** step runs before `init`. `init` loses its `-backend-config` flags.
    **`plan` and `apply` steps are unchanged.**
+3. `scripts/migrate-state.sh`: if the workspace has no state yet, init against the old
+   azurerm backend (via `backend_override.tf`), then `terraform init -migrate-state -force-copy`.
 
-PR check: `terraform plan` runs **remotely in HCP Terraform**, logs stream into the GitHub job,
-link to the run → **"No changes. Your infrastructure matches the configuration."**
-Merge → `apply` job → no changes.
+In the PR check:
+- *Migrate state* step: "Resources in Azure-backed state: N", then the copy to HCP Terraform.
+- *terraform plan*: runs **remotely in HCP Terraform**, logs stream into the GitHub job,
+  link to the run → **"No changes. Your infrastructure matches the configuration."**
+- In HCP: workspace **States** tab (state version from the migration), the run, and the
+  **policy evaluation: passed** (P1–P3, inherited from the KPMG project).
+
+Merge the PR → `apply` job: migration skipped (state exists), `terraform apply` → no changes.
 
 Talk track: the old blob stays untouched as a rollback copy; decommission it later.
-
-### At scale: CI-native migration
-For one workspace the laptop is fine. For hundreds, platform teams run a one-off migration
-job or script, separate from the application pipelines, per repo:
-1. clone the repo, `terraform init` against the old backend, `terraform state pull`
-2. create the workspace (the `tfe` provider, like `bootstrap/02-hcp`) with its variables and dynamic credentials
-3. upload the state: `terraform state push`, or the HCP Terraform API (create a state version from the base64 state + MD5)
-4. open a PR that swaps `backend` → `cloud` and adds the token, the same diff as above
-
-HashiCorp's `tf-migrate` CLI automates this loop, including the PRs, and supports `azurerm`.
-Check its current support status before recommending it: the docs mark it deprecated.
+Remote runs use **dynamic credentials** from the workspace, so after the migration the
+GitHub pipeline no longer needs Azure access at all (the `ARM_*` variables only serve the
+migration step and can be removed in a cleanup PR).
 
 ## 3. Same commands
 Point at the workflow: still `terraform init`, `terraform plan`, `terraform apply`.
@@ -136,12 +117,10 @@ state locking, the policy set inherited from the project, the team-scoped token
 with dynamic credentials (no secrets in GitHub besides the HCP token).
 
 ## Reset (run the demo again)
-Simplest reliable reset is teardown + setup. If only step 2 was shown (nothing new applied in HCP),
-the blob still matches the infra, so:
+Simplest reliable reset is teardown + setup. If only step 2 was shown (nothing new applied in HCP):
 ```sh
 git checkout main && git pull
-git revert -m 1 HEAD --no-edit && git push        # back to the azurerm backend; squash merge: drop -m 1
-rm -rf infra/.terraform
+git revert -m 1 HEAD --no-edit && git push        # back to the azurerm backend (blob state still matches); squash merge: drop -m 1
 terraform -chdir=bootstrap/02-hcp apply -replace=tfe_workspace.this   # fresh, empty workspace
 ./demo/make-branches.sh migrate
 ```

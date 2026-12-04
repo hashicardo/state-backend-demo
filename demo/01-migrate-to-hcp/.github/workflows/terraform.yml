@@ -3,13 +3,14 @@ name: terraform
 on:
   pull_request:
     branches: [main]
-    paths: ["infra/**", ".github/workflows/terraform.yml"]
+    paths: ["infra/**", "scripts/**", ".github/workflows/terraform.yml"]
   push:
     branches: [main]
-    paths: ["infra/**", ".github/workflows/terraform.yml"]
+    paths: ["infra/**", "scripts/**", ".github/workflows/terraform.yml"]
   workflow_dispatch:
 
 permissions:
+  id-token: write
   contents: read
   pull-requests: write
 
@@ -19,7 +20,13 @@ concurrency:
 
 env:
   TF_IN_AUTOMATION: "true"
-  # No Azure credentials here: runs execute in HCP Terraform with dynamic credentials
+  TF_CLOUD_ORGANIZATION: r2-org
+  TF_CLOUD_WORKSPACE: state-backend-demo
+  # Azure auth (OIDC, no secrets) - used by the provider and the azurerm backend
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.ARM_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.ARM_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.ARM_SUBSCRIPTION_ID }}
 
 defaults:
   run:
@@ -39,6 +46,15 @@ jobs:
           terraform_version: 1.17.3
           terraform_wrapper: false
           cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
+
+      - name: Migrate state to HCP Terraform (one-time)
+        run: ../scripts/migrate-state.sh
+        env:
+          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+          TFSTATE_RG: ${{ vars.TFSTATE_RG }}
+          TFSTATE_SA: ${{ vars.TFSTATE_SA }}
+          TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+          TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
 
       - name: terraform init
         run: terraform init -input=false
@@ -82,6 +98,15 @@ jobs:
           terraform_version: 1.17.3
           terraform_wrapper: false
           cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
+
+      - name: Migrate state to HCP Terraform (one-time)
+        run: ../scripts/migrate-state.sh
+        env:
+          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+          TFSTATE_RG: ${{ vars.TFSTATE_RG }}
+          TFSTATE_SA: ${{ vars.TFSTATE_SA }}
+          TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+          TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
 
       - name: terraform init
         run: terraform init -input=false

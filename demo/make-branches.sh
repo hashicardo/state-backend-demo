@@ -14,7 +14,7 @@ git fetch -q origin main
 branch() { # name, demo dir, commit message
   git checkout -q -B "$1" origin/main
   cp -R "demo/$2/." .
-  git add -A -- infra .github
+  git add -A -- infra scripts .github
   git commit -q -m "$3"
   git push -q -f -u origin "$1"
   echo "pushed $1 -> open a PR: gh pr create --head $1 --fill"

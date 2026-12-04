@@ -107,13 +107,6 @@ resource "azurerm_role_assignment" "state_blob" {
   principal_id         = azuread_service_principal.pipeline.object_id
 }
 
-# Whoever runs this bootstrap migrates the state from their laptop during the demo
-resource "azurerm_role_assignment" "state_blob_operator" {
-  scope                = azurerm_storage_account.tfstate.id
-  role_definition_name = "Storage Blob Data Contributor"
-  principal_id         = data.azuread_client_config.current.object_id
-}
-
 # --- GitHub repo + Actions variables -----------------------------------------
 
 resource "github_repository" "this" {
