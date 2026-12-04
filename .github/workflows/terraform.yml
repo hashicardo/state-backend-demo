@@ -10,7 +10,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write
   contents: read
   pull-requests: write
 
@@ -20,11 +19,7 @@ concurrency:
 
 env:
   TF_IN_AUTOMATION: "true"
-  # Azure auth (OIDC, no secrets) - used by the provider and the azurerm backend
-  ARM_USE_OIDC: "true"
-  ARM_CLIENT_ID: ${{ vars.ARM_CLIENT_ID }}
-  ARM_TENANT_ID: ${{ vars.ARM_TENANT_ID }}
-  ARM_SUBSCRIPTION_ID: ${{ vars.ARM_SUBSCRIPTION_ID }}
+  # No Azure credentials here: runs execute in HCP Terraform with dynamic credentials
 
 defaults:
   run:
@@ -43,14 +38,10 @@ jobs:
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
+          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
 
       - name: terraform init
-        run: |
-          terraform init -input=false \
-            -backend-config="resource_group_name=${{ vars.TFSTATE_RG }}" \
-            -backend-config="storage_account_name=${{ vars.TFSTATE_SA }}" \
-            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}" \
-            -backend-config="key=${{ vars.TFSTATE_KEY }}"
+        run: terraform init -input=false
 
       - name: terraform fmt
         run: terraform fmt -check -recursive
@@ -90,14 +81,10 @@ jobs:
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
+          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
 
       - name: terraform init
-        run: |
-          terraform init -input=false \
-            -backend-config="resource_group_name=${{ vars.TFSTATE_RG }}" \
-            -backend-config="storage_account_name=${{ vars.TFSTATE_SA }}" \
-            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}" \
-            -backend-config="key=${{ vars.TFSTATE_KEY }}"
+        run: terraform init -input=false
 
       - name: terraform apply
         run: terraform apply -input=false -auto-approve -no-color
