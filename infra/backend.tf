@@ -1,9 +1,11 @@
-# State lives in an Azure storage account (see bootstrap/01-azure-github).
-# Partial config: the pipeline passes resource_group_name, storage_account_name,
-# container_name and key with -backend-config.
+# State lives in HCP Terraform. Plans and applies run remotely in the workspace,
+# where the KPMG project's policy set is evaluated on every run.
 terraform {
-  backend "azurerm" {
-    use_oidc         = true
-    use_azuread_auth = true
+  cloud {
+    organization = "r2-org"
+
+    workspaces {
+      name = "state-backend-demo"
+    }
   }
 }
