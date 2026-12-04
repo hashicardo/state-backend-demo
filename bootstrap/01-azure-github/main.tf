@@ -11,11 +11,18 @@ locals {
   }
 
   suffix = substr(sha1(data.azurerm_subscription.current.subscription_id), 0, 8)
-  repo   = "${var.github_owner}/${var.github_repository}"
+
+  # GitHub's OIDC sub claim uses immutable IDs: repo:<owner>@<owner_id>/<repo>@<repo_id>
+  repo = "${var.github_owner}@${data.github_organization.this.id}/${github_repository.this.name}@${github_repository.this.repo_id}"
 }
 
 data "azurerm_subscription" "current" {}
 data "azuread_client_config" "current" {}
+
+data "github_organization" "this" {
+  name         = var.github_owner
+  summary_only = true
+}
 
 # --- State backend -----------------------------------------------------------
 
@@ -105,7 +112,7 @@ resource "azurerm_role_assignment" "state_blob" {
 resource "github_repository" "this" {
   name                   = var.github_repository
   description            = "Terraform in GitHub Actions: azurerm backend to HCP Terraform"
-  visibility             = "private"
+  visibility             = "public"
   has_issues             = false
   has_wiki               = false
   has_projects           = false
